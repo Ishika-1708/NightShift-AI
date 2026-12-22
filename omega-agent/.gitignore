@@ -1,0 +1,4 @@
+.omega/
+node_modules/
+dist/
+.env
