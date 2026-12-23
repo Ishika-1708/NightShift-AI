@@ -411,8 +411,7 @@ async def run_omega(prompt, timeout=150):
         "run",
         "--spec",
         str(OMEGA_SPEC),
-        "--input",
-        prompt,
+        f"--input={prompt}",
         "--backend",
         "openai",
         "--model",
@@ -420,34 +419,61 @@ async def run_omega(prompt, timeout=150):
     ]
 
     process = None
-    communication_task = None
 
     try:
-        process = subprocess.Popen(
-            command,
+        process = await asyncio.create_subprocess_exec(
+            *command,
             cwd=str(OMEGA_SPEC.parent),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-
-        communication_task = asyncio.create_task(
-            asyncio.to_thread(process.communicate)
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
 
         try:
             stdout, stderr = await asyncio.wait_for(
-                asyncio.shield(communication_task),
+                process.communicate(),
                 timeout=timeout,
             )
 
         except asyncio.TimeoutError:
             process.kill()
-            await communication_task
+            await process.communicate()
 
             raise HTTPException(
                 status_code=504,
                 detail="Omega analysis timed out. Please try again.",
             )
+
+        output = stdout.decode("utf-8", errors="replace").strip()
+        error_output = stderr.decode("utf-8", errors="replace")
+
+        if process.returncode != 0 or not output:
+            print("OMEGA EXIT CODE:", process.returncode)
+            print("OMEGA ERROR:", error_output[:1500])
+
+            raise HTTPException(
+                status_code=502,
+                detail="Omega could not complete the repository analysis. Check the backend terminal.",
+            )
+
+        return output
+
+    except asyncio.CancelledError:
+        if process and process.returncode is None:
+            process.kill()
+            await process.communicate()
+
+        raise
+
+    except HTTPException:
+        raise
+
+    except OSError as exc:
+        print("OMEGA LAUNCH ERROR:", repr(exc))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not start the Omega agent.",
+        )
 
         output = stdout.decode("utf-8", errors="replace").strip()
         error_output = stderr.decode("utf-8", errors="replace")
@@ -638,6 +664,7 @@ async def get_maintenance_status():
     }
 
 
+
 @app.post("/api/maintenance/stop")
 async def stop_maintenance():
     global maintenance_task
@@ -648,12 +675,14 @@ async def stop_maintenance():
             detail="No maintenance session is currently running.",
         )
 
+    # Actually cancel the running maintenance task.
     maintenance_task.cancel()
 
-    try:
-        await maintenance_task
-    except asyncio.CancelledError:
-        pass
+    # Wait for cancellation cleanup to finish.
+    await asyncio.gather(
+        maintenance_task,
+        return_exceptions=True,
+    )
 
     return {
         "success": True,
