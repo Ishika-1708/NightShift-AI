@@ -372,9 +372,6 @@ SUPPLIED SOURCE FILES:
 """
 
 
-
-
-
 async def run_omega(prompt, timeout=150):
     if not OMEGA_SPEC.is_file():
         raise HTTPException(
@@ -383,7 +380,6 @@ async def run_omega(prompt, timeout=150):
         )
 
     node_executable = shutil.which("node")
-
     omega_script = (
         Path(os.environ.get("APPDATA", ""))
         / "npm"
@@ -433,11 +429,9 @@ async def run_omega(prompt, timeout=150):
                 process.communicate(),
                 timeout=timeout,
             )
-
         except asyncio.TimeoutError:
             process.kill()
             await process.communicate()
-
             raise HTTPException(
                 status_code=504,
                 detail="Omega analysis timed out. Please try again.",
@@ -449,7 +443,6 @@ async def run_omega(prompt, timeout=150):
         if process.returncode != 0 or not output:
             print("OMEGA EXIT CODE:", process.returncode)
             print("OMEGA ERROR:", error_output[:1500])
-
             raise HTTPException(
                 status_code=502,
                 detail="Omega could not complete the repository analysis. Check the backend terminal.",
@@ -461,7 +454,6 @@ async def run_omega(prompt, timeout=150):
         if process and process.returncode is None:
             process.kill()
             await process.communicate()
-
         raise
 
     except HTTPException:
@@ -469,12 +461,11 @@ async def run_omega(prompt, timeout=150):
 
     except OSError as exc:
         print("OMEGA LAUNCH ERROR:", repr(exc))
-
         raise HTTPException(
             status_code=500,
             detail="Could not start the Omega agent.",
         )
-
+    
         output = stdout.decode("utf-8", errors="replace").strip()
         error_output = stderr.decode("utf-8", errors="replace")
 
