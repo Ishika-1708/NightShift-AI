@@ -47,4 +47,7 @@ logs/
 # Local databases
 *.db
 *.sqlite3
-Add-Content .gitignore "`n# Local Omega runtime metadata`nomega-agent/.omega/"
+# Local Omega runtime metadata
+omega-agent/.omega/
+# NightShift AI runtime logs
+backend/run_logs/

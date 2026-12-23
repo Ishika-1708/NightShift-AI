@@ -1,5 +1,6 @@
+
 import ReactMarkdown from 'react-markdown'
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import './App.css'
 
 // Convert GitHub's flat file list into a nested folder structure.
@@ -72,6 +73,23 @@ function App() {
   const [analysis, setAnalysis] = useState('')
   const [analysisInfo, setAnalysisInfo] = useState(null)
 
+  // Maintenance dashboard state
+  const [maintenance, setMaintenance] = useState({
+    running: false,
+    run_id: null,
+    repo_url: null,
+    started_at: null,
+    completed_cycles: 0,
+    last_result: null,
+    last_error: null,
+  })
+
+  const [maintenanceLogs, setMaintenanceLogs] = useState([])
+  const [maintenanceLoading, setMaintenanceLoading] = useState(false)
+  const [intervalSeconds, setIntervalSeconds] = useState(300)
+  const [durationSeconds, setDurationSeconds] = useState(21600)
+  const [maintenanceMessage, setMaintenanceMessage] = useState('')
+
   const clearResults = () => {
     setRepository(null)
     setFileStructure([])
@@ -92,6 +110,7 @@ function App() {
     return true
   }
 
+  // Inspect a GitHub repository.
   const handleStartRun = async () => {
     if (!validateRepoUrl()) return
 
@@ -118,7 +137,6 @@ function App() {
       setTotalItems(data.total_items || 0)
       setTreeTruncated(data.tree_truncated || false)
       setMessage('Repository successfully inspected.')
-
     } catch (error) {
       setMessage(error.message || 'Could not connect to the backend.')
     } finally {
@@ -126,6 +144,7 @@ function App() {
     }
   }
 
+  // Analyze the repository with Omega.
   const handleAnalyze = async () => {
     if (!validateRepoUrl()) return
 
@@ -156,12 +175,108 @@ function App() {
         commit: data.commit_sha,
       })
       setMessage('AI repository analysis completed successfully.')
-
     } catch (error) {
       setMessage(error.message || 'Could not complete AI analysis.')
     } finally {
       setAnalyzing(false)
     }
+  }
+
+  // Retrieve current maintenance status and logs.
+  const refreshMaintenance = useCallback(async () => {
+    try {
+      const [statusResponse, logsResponse] = await Promise.all([
+        fetch('http://127.0.0.1:8000/api/maintenance/status'),
+        fetch('http://127.0.0.1:8000/api/maintenance/logs'),
+      ])
+
+      if (!statusResponse.ok || !logsResponse.ok) {
+        throw new Error('Could not retrieve maintenance information.')
+      }
+
+      const statusData = await statusResponse.json()
+      const logsData = await logsResponse.json()
+
+      setMaintenance(statusData)
+      setMaintenanceLogs(logsData.logs || [])
+    } catch (error) {
+      console.error('Maintenance refresh failed:', error)
+    }
+  }, [])
+
+  // Automatically refresh maintenance information every five seconds.
+  useEffect(() => {
+    refreshMaintenance()
+
+    const timer = setInterval(refreshMaintenance, 5000)
+
+    return () => clearInterval(timer)
+  }, [refreshMaintenance])
+
+  // Start an unattended maintenance session.
+  const handleStartMaintenance = async () => {
+    if (!validateRepoUrl()) return
+
+    try {
+      setMaintenanceLoading(true)
+      setMaintenanceMessage('Validating repository and starting maintenance...')
+
+      const response = await fetch(
+        'http://127.0.0.1:8000/api/maintenance/start',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            repo_url: repoUrl.trim(),
+            interval_seconds: Number(intervalSeconds),
+            duration_seconds: Number(durationSeconds),
+          }),
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Could not start maintenance.')
+      }
+
+      setMaintenanceMessage(data.message)
+      await refreshMaintenance()
+    } catch (error) {
+      setMaintenanceMessage(error.message)
+    } finally {
+      setMaintenanceLoading(false)
+    }
+  }
+
+  // Stop the active maintenance session.
+  const handleStopMaintenance = async () => {
+    try {
+      setMaintenanceLoading(true)
+
+      const response = await fetch(
+        'http://127.0.0.1:8000/api/maintenance/stop',
+        { method: 'POST' }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.detail || 'Could not stop maintenance.')
+      }
+
+      setMaintenanceMessage(data.message)
+      await refreshMaintenance()
+    } catch (error) {
+      setMaintenanceMessage(error.message)
+    } finally {
+      setMaintenanceLoading(false)
+    }
+  }
+
+  const formatDate = (value) => {
+    if (!value) return 'Not available'
+    return new Date(value).toLocaleString()
   }
 
   const folderCount = fileStructure.filter(
@@ -173,7 +288,6 @@ function App() {
   ).length
 
   const tree = buildTree(fileStructure)
-
   const busy = loading || analyzing
 
   return (
@@ -184,9 +298,8 @@ function App() {
 
         <nav>
           <a className="active">Overview</a>
-          <a>Maintenance Runs</a>
-          <a>Agents</a>
-          <a>Activity Logs</a>
+          <a href="#maintenance">Maintenance Runs</a>
+          <a href="#activity">Activity Logs</a>
         </nav>
 
         <div className="sidebar-bottom">
@@ -210,14 +323,16 @@ function App() {
           </p>
         </section>
 
+        {/* Repository inspection and AI analysis */}
         <section className="run-card">
           <h2>Start a maintenance run</h2>
           <p>Connect a GitHub repository to inspect and analyze its code.</p>
 
-          <label>Repository URL</label>
+          <label htmlFor="repo-url">Repository URL</label>
 
           <div className="repo-input">
             <input
+              id="repo-url"
               type="url"
               value={repoUrl}
               onChange={(e) => {
@@ -314,6 +429,145 @@ function App() {
           )}
         </section>
 
+        {/* Overnight maintenance dashboard */}
+        <section className="maintenance-section" id="maintenance">
+          <div className="maintenance-heading">
+            <div>
+              <p className="eyebrow">AUTONOMOUS OPERATIONS</p>
+              <h2>Overnight Maintenance</h2>
+              <p>Run repeated AI-powered repository inspections.</p>
+            </div>
+
+            <span className={`maintenance-badge ${maintenance.running ? 'running' : 'idle'}`}>
+              {maintenance.running ? '● Running' : '● Idle'}
+            </span>
+          </div>
+
+          <div className="maintenance-config">
+            <div>
+              <label htmlFor="analysis-interval">Analysis interval</label>
+              <select
+                id="analysis-interval"
+                value={intervalSeconds}
+                onChange={(e) => setIntervalSeconds(Number(e.target.value))}
+                disabled={maintenance.running}
+              >
+                <option value={30}>30 seconds (testing)</option>
+                <option value={60}>1 minute</option>
+                <option value={300}>5 minutes</option>
+                <option value={600}>10 minutes</option>
+                <option value={1800}>30 minutes</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="session-duration">Session duration</label>
+              <select
+                id="session-duration"
+                value={durationSeconds}
+                onChange={(e) => setDurationSeconds(Number(e.target.value))}
+                disabled={maintenance.running}
+              >
+                <option value={60}>1 minute (testing)</option>
+                <option value={300}>5 minutes (testing)</option>
+                <option value={3600}>1 hour</option>
+                <option value={10800}>3 hours</option>
+                <option value={21600}>6 hours</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="maintenance-actions">
+            <button
+              onClick={handleStartMaintenance}
+              disabled={maintenance.running || maintenanceLoading || !repoUrl.trim()}
+            >
+              {maintenanceLoading ? 'Please wait...' : 'Start unattended run'}
+            </button>
+
+            <button
+              className="stop-button"
+              onClick={handleStopMaintenance}
+              disabled={!maintenance.running || maintenanceLoading}
+            >
+              Stop session
+            </button>
+          </div>
+
+          {maintenanceMessage && (
+            <p className="maintenance-message">{maintenanceMessage}</p>
+          )}
+
+          <div className="maintenance-stats">
+            <div>
+              <strong>{maintenance.completed_cycles}</strong>
+              <small>Completed cycles</small>
+            </div>
+
+            <div>
+              <strong>{maintenance.running ? 'Active' : 'Inactive'}</strong>
+              <small>Session status</small>
+            </div>
+
+            <div>
+              <strong>{maintenance.run_id ? maintenance.run_id.slice(0, 8) : '—'}</strong>
+              <small>Run ID</small>
+            </div>
+          </div>
+
+          <div className="maintenance-details">
+            <p><strong>Repository:</strong> {maintenance.repo_url || 'No active repository'}</p>
+            <p><strong>Started:</strong> {formatDate(maintenance.started_at)}</p>
+          </div>
+
+          {maintenance.last_error && (
+            <div className="maintenance-error">
+              <strong>Latest error</strong>
+              <p>{maintenance.last_error}</p>
+            </div>
+          )}
+
+          {maintenance.last_result && (
+            <div className="maintenance-result">
+              <h3>Latest maintenance result</h3>
+              <p>
+                {typeof maintenance.last_result === 'string'
+                  ? maintenance.last_result
+                  : maintenance.last_result.analysis ||
+                    JSON.stringify(maintenance.last_result, null, 2)}
+              </p>
+            </div>
+          )}
+
+          <div className="maintenance-logs" id="activity">
+            <div className="explorer-header">
+              <div>
+                <h3>Activity logs</h3>
+                <p>Latest recorded maintenance events</p>
+              </div>
+              <span>{maintenanceLogs.length} events</span>
+            </div>
+
+            {maintenanceLogs.length === 0 ? (
+              <p>No maintenance events recorded yet.</p>
+            ) : (
+              [...maintenanceLogs].reverse().map((log, index) => (
+                <div className="log-entry" key={`${log.run_id}-${log.timestamp}-${index}`}>
+                  <div>
+                    <strong>{log.event?.replaceAll('_', ' ')}</strong>
+                    <small>{formatDate(log.timestamp)}</small>
+                  </div>
+
+                  <span>
+                    {log.cycle ? `Cycle ${log.cycle}` : log.error || log.run_id?.slice(0, 8) || ''}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* Omega AI analysis report */}
         {analysis && (
           <section className="analysis-section">
             <div className="analysis-heading">
